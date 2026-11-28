@@ -1,0 +1,265 @@
+name: Build APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Create project files
+        run: |
+          cat > settings.gradle.kts << 'MACRO_EOF_0'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "Macro"
+          include(":app")
+          MACRO_EOF_0
+          cat > build.gradle.kts << 'MACRO_EOF_1'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          MACRO_EOF_1
+          cat > gradle.properties << 'MACRO_EOF_2'
+          org.gradle.jvmargs=-Xmx2g
+          android.nonTransitiveRClass=true
+          MACRO_EOF_2
+          mkdir -p app
+          cat > app/build.gradle.kts << 'MACRO_EOF_3'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.macro"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.macro"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          MACRO_EOF_3
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml << 'MACRO_EOF_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:label="Makro"
+                  android:theme="@android:style/Theme.DeviceDefault.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".MacroService"
+                      android:exported="true"
+                      android:label="Makro"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_config" />
+                  </service>
+              </application>
+          </manifest>
+          MACRO_EOF_4
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/accessibility_config.xml << 'MACRO_EOF_5'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:description="@string/desc"
+              android:notificationTimeout="100" />
+          MACRO_EOF_5
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml << 'MACRO_EOF_6'
+          <resources>
+              <string name="desc">Vur ve koy bolgelerine basinca makro tiklari gonderir.</string>
+          </resources>
+          MACRO_EOF_6
+          mkdir -p app/src/main/java/com/example/macro
+          cat > app/src/main/java/com/example/macro/MainActivity.kt << 'MACRO_EOF_7'
+          package com.example.macro
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.InputType
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              private val labels = linkedMapOf(
+                  "hitX" to "VUR alan X (px)", "hitY" to "VUR alan Y (px)", "hitR" to "VUR alan yaricap", "hitCps" to "VUR CPS",
+                  "placeX" to "KOY alan X (px)", "placeY" to "KOY alan Y (px)", "placeR" to "KOY alan yaricap", "placeCps" to "KOY CPS"
+              )
+              private val defaults = mapOf(
+                  "hitX" to 2000, "hitY" to 650, "hitR" to 60, "hitCps" to 25,
+                  "placeX" to 1800, "placeY" to 850, "placeR" to 60, "placeCps" to 10
+              )
+              private val fields = mutableMapOf<String, EditText>()
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val p = getSharedPreferences("cfg", MODE_PRIVATE)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
+                  for ((k, label) in labels) {
+                      root.addView(TextView(this).apply { text = label })
+                      val e = EditText(this).apply {
+                          inputType = InputType.TYPE_CLASS_NUMBER
+                          setText(p.getInt(k, defaults[k]!!).toString())
+                      }
+                      fields[k] = e
+                      root.addView(e)
+                  }
+                  val cb = CheckBox(this).apply { text = "Alanlari goster (ayar icin)"; isChecked = p.getBoolean("debug", true) }
+                  root.addView(cb)
+                  root.addView(Button(this).apply {
+                      text = "Kaydet ve uygula"
+                      setOnClickListener {
+                          val ed = p.edit()
+                          for ((k, e) in fields) ed.putInt(k, e.text.toString().toIntOrNull() ?: defaults[k]!!)
+                          ed.putBoolean("debug", cb.isChecked).apply()
+                          MacroService.instance?.reload()
+                          Toast.makeText(this@MainActivity, "Kaydedildi", Toast.LENGTH_SHORT).show()
+                      }
+                  })
+                  root.addView(Button(this).apply {
+                      text = "Erisilebilirlik ayarlarini ac"
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  })
+                  setContentView(ScrollView(this).apply { addView(root) })
+              }
+          }
+          MACRO_EOF_7
+          mkdir -p app/src/main/java/com/example/macro
+          cat > app/src/main/java/com/example/macro/MacroService.kt << 'MACRO_EOF_8'
+          package com.example.macro
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Color
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+
+          class MacroService : AccessibilityService() {
+              companion object { var instance: MacroService? = null }
+
+              private lateinit var wm: WindowManager
+              private val views = mutableListOf<View>()
+              private val handler = Handler(Looper.getMainLooper())
+
+              override fun onServiceConnected() {
+                  instance = this
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  reload()
+              }
+
+              fun reload() {
+                  views.forEach { runCatching { wm.removeView(it) } }
+                  views.clear()
+                  val p = getSharedPreferences("cfg", MODE_PRIVATE)
+                  val debug = p.getBoolean("debug", true)
+                  addZone(p.getInt("hitX", 2000), p.getInt("hitY", 650), p.getInt("hitR", 60), p.getInt("hitCps", 25), debug, Color.argb(90, 255, 0, 0))
+                  addZone(p.getInt("placeX", 1800), p.getInt("placeY", 850), p.getInt("placeR", 60), p.getInt("placeCps", 10), debug, Color.argb(90, 0, 120, 255))
+              }
+
+              private fun addZone(x: Int, y: Int, r: Int, cps: Int, debug: Boolean, color: Int) {
+                  var active = false
+                  // Taps go just to the right of the zone, so they hit the game button but not our own overlay.
+                  val tapX = (x + r + 15).toFloat()
+                  val tapY = y.toFloat()
+                  val gap = (1000L / cps.coerceIn(1, 50))
+
+                  val loop = object : Runnable {
+                      override fun run() {
+                          if (!active) return
+                          tap(tapX, tapY)
+                          handler.postDelayed(this, gap)
+                      }
+                  }
+
+                  val v = View(this)
+                  v.setBackgroundColor(if (debug) color else Color.TRANSPARENT)
+                  v.setOnTouchListener { _, e ->
+                      when (e.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> if (!active) { active = true; handler.post(loop) }
+                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> active = false
+                      }
+                      true
+                  }
+                  val lp = WindowManager.LayoutParams(
+                      r * 2, r * 2,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.TOP or Gravity.START
+                  lp.x = x - r
+                  lp.y = y - r
+                  wm.addView(v, lp)
+                  views.add(v)
+              }
+
+              private fun tap(x: Float, y: Float) {
+                  val path = Path().apply { moveTo(x, y) }
+                  val g = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
+                      .build()
+                  dispatchGesture(g, null, null)
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  views.forEach { runCatching { wm.removeView(it) } }
+                  instance = null
+                  super.onDestroy()
+              }
+          }
+          MACRO_EOF_8
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Makro-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
